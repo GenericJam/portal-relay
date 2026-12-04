@@ -57,4 +57,8 @@ defmodule PortalRelay.ConfigTest do
       assert_raise ArgumentError, fn -> Config.from_env(env) end
     end
   end
+
+  test "TRUST_PROXY=cloudflared selects the tunnel mode" do
+    assert Config.from_env(%{"TRUST_PROXY" => "Cloudflared"}).trust_proxy == :cloudflared
+  end
 end

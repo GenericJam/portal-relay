@@ -279,6 +279,33 @@ defmodule PortalRelay.RelayTest do
       assert {:ok, _client} = Client.connect(url(base, new_room(), :host), from_ip("10.0.1.2"))
     end
 
+    test "an IPv6 /64 counts as one client" do
+      base = start_relay(trust_proxy: true, upgrade_burst: 2, upgrade_per_minute: 1)
+
+      for host_part <- ["1", "2"] do
+        assert {:ok, _client} =
+                 Client.connect(
+                   url(base, new_room(), :host),
+                   from_ip("2001:db8:1:1::" <> host_part)
+                 )
+      end
+
+      assert {:error, %WebSockex.RequestError{code: 429}} =
+               Client.connect(url(base, new_room(), :host), from_ip("2001:db8:1:1::3"))
+
+      assert {:ok, _client} =
+               Client.connect(url(base, new_room(), :host), from_ip("2001:db8:1:2::1"))
+    end
+
+    test "the limits key keeps IPv4 and IPv4-mapped addresses whole" do
+      assert PortalRelay.Limits.key({203, 0, 113, 9}) == {203, 0, 113, 9}
+      mapped = {0, 0, 0, 0, 0, 0xFFFF, 0xCB00, 0x7109}
+      assert PortalRelay.Limits.key(mapped) == mapped
+
+      assert PortalRelay.Limits.key({0x2001, 0xDB8, 1, 2, 3, 4, 5, 6}) ==
+               {0x2001, 0xDB8, 1, 2, 0, 0, 0, 0}
+    end
+
     test "past max_rooms a new host gets 503" do
       await(fn -> Registry.count(PortalRelay.Rooms) == 0 end, 100)
       base = start_relay(max_rooms: 1)
@@ -362,6 +389,54 @@ defmodule PortalRelay.RelayTest do
 
       assert PortalRelay.Router.client_ip(conn([{"x-forwarded-for", "junk"}]), trusted) ==
                {127, 0, 0, 1}
+    end
+
+    test "behind cloudflared reads only Cf-Connecting-Ip, and only from loopback" do
+      tunnel = %Config{trust_proxy: :cloudflared}
+
+      assert PortalRelay.Router.client_ip(
+               conn([{"cf-connecting-ip", "203.0.113.9"}, {"fly-client-ip", "6.6.6.6"}]),
+               tunnel
+             ) == {203, 0, 113, 9}
+
+      # Headers a client can send through Cloudflare unchanged are ignored.
+      assert PortalRelay.Router.client_ip(
+               conn([{"fly-client-ip", "6.6.6.6"}, {"x-forwarded-for", "6.6.6.7"}]),
+               tunnel
+             ) == {127, 0, 0, 1}
+
+      ipv6_loopback = %{
+        conn([{"cf-connecting-ip", "2001:db8::1"}])
+        | remote_ip: {0, 0, 0, 0, 0, 0, 0, 1}
+      }
+
+      assert PortalRelay.Router.client_ip(ipv6_loopback, tunnel) ==
+               {0x2001, 0xDB8, 0, 0, 0, 0, 0, 1}
+
+      # Not from loopback: whoever connected sent the header, so it isn't trusted.
+      direct = %{conn([{"cf-connecting-ip", "203.0.113.9"}]) | remote_ip: {198, 51, 100, 7}}
+      assert PortalRelay.Router.client_ip(direct, tunnel) == {198, 51, 100, 7}
+
+      mapped = %{
+        conn([{"cf-connecting-ip", "203.0.113.9"}])
+        | remote_ip: {0, 0, 0, 0, 0, 0xFFFF, 0xC633, 0x6407}
+      }
+
+      assert PortalRelay.Router.client_ip(mapped, tunnel) ==
+               {0, 0, 0, 0, 0, 0xFFFF, 0xC633, 0x6407}
+
+      mapped_loopback = %{
+        conn([{"cf-connecting-ip", "203.0.113.9"}])
+        | remote_ip: {0, 0, 0, 0, 0, 0xFFFF, 0x7F00, 0x0001}
+      }
+
+      assert PortalRelay.Router.client_ip(mapped_loopback, tunnel) == {203, 0, 113, 9}
+
+      # A header that isn't one address counts as the tunnel's own.
+      for junk <- ["junk", "203.0.113.9, 6.6.6.6"] do
+        assert PortalRelay.Router.client_ip(conn([{"cf-connecting-ip", junk}]), tunnel) ==
+                 {127, 0, 0, 1}
+      end
     end
   end
 end

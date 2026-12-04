@@ -11,6 +11,9 @@ defmodule PortalRelay.Limits do
   The checks run in the caller's process, without a call to this one. Two
   upgrades racing from one IP can pass one past a limit. That's fine for a
   limit meant to stop floods.
+
+  Callers key the limits by `key/1`: one client usually holds a whole IPv6
+  /64 and can use a fresh address from it for every connection.
   """
   use GenServer
 
@@ -20,6 +23,15 @@ defmodule PortalRelay.Limits do
 
   @doc false
   def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
+
+  @doc """
+  The address the limits count `ip` under: an IPv6 address's /64 (its first
+  four groups, the rest zero), an IPv4 or IPv4-mapped address as it is.
+  """
+  @spec key(:inet.ip_address()) :: :inet.ip_address()
+  def key({0, 0, 0, 0, 0, 0xFFFF, _high, _low} = mapped), do: mapped
+  def key({a, b, c, d, _e, _f, _g, _h}), do: {a, b, c, d, 0, 0, 0, 0}
+  def key(ipv4), do: ipv4
 
   @doc """
   Counts the calling process as an open socket from `ip`. Returns `:ok`, or

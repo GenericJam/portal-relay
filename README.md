@@ -8,7 +8,7 @@ inside: every payload is sealed before it reaches the relay.
 You don't need it for omp. Portal joins omp sessions through omp's own relay.
 This relay is for Portal's coming support of other agents (pi, opencode,
 Claude Code, Codex), and for anyone who wants to run their own relay. A public
-instance is planned for people who can't run one.
+instance runs at `wss://relay.genericjam.com` for people who can't run one.
 
 It speaks the same relay contract as omp's Collab relay (see
 [The relay contract](#the-relay-contract)). It's a small Elixir app: one
@@ -119,7 +119,7 @@ variable.
 | `PING_INTERVAL_SECONDS` | `10` | How often the relay pings each socket |
 | `SILENCE_TIMEOUT_SECONDS` | `30` | A socket that sent nothing for this long, pongs included, is dropped |
 | `ROOM_IDLE_TIMEOUT_SECONDS` | `86400` | A room no guest was in for this long is closed. `0` keeps rooms forever |
-| `TRUST_PROXY` | `false` | Read the client IP from `Fly-Client-IP` or `X-Forwarded-For` |
+| `TRUST_PROXY` | `false` | `true`: read the client IP from `Fly-Client-IP` or `X-Forwarded-For`. `cloudflared`: from `Cf-Connecting-Ip` (see [Behind a proxy](#behind-a-proxy)) |
 | `STATS_TOKEN` | unset | Turns on `GET /stats` for this bearer token |
 | `ASSETLINKS_FILE` | unset | File served at `/.well-known/assetlinks.json` |
 | `APPLE_APP_SITE_ASSOCIATION_FILE` | unset | File served at `/.well-known/apple-app-site-association` |
@@ -138,7 +138,8 @@ or `fly secrets set STATS_TOKEN=…` for the token.
   The client sees a failed connection and retries later.
 - **Per-IP connections and upgrade rate.** Past either, the upgrade gets HTTP
   429 with `Retry-After`. Several people behind one NAT share one IP: raise
-  `MAX_CONNECTIONS_PER_IP` if that's your case.
+  `MAX_CONNECTIONS_PER_IP` if that's your case. An IPv6 client counts by its
+  /64, since it can pick a fresh address in it for each connection.
 - **Silence.** The relay pings every socket every `PING_INTERVAL_SECONDS`.
   One that sent nothing, not even a pong, for `SILENCE_TIMEOUT_SECONDS` is
   dropped. With the defaults a host whose network vanished is gone 30 to
@@ -169,6 +170,23 @@ RELAY_DOMAIN=relay.example.com caddy run --config Caddyfile
 
 The Caddyfile proxies to `localhost:4000` unless `RELAY_UPSTREAM` says
 otherwise. For expiry notices set `ACME_EMAIL_OPTION="email you@example.com"`.
+
+#### Behind a Cloudflare tunnel
+
+With `cloudflared` on the same host forwarding to the relay, set
+`BIND_ADDRESS=127.0.0.1 TRUST_PROXY=cloudflared`. The relay then takes the
+client IP from `Cf-Connecting-Ip`, which Cloudflare's edge sets itself, and
+only on connections from loopback, where the tunnel connects from. It ignores
+`Fly-Client-IP` and `X-Forwarded-For` in this mode: through Cloudflare a client
+can put its own values in those. Cloudflare closes a WebSocket idle for 100
+seconds; the relay's pings (every `PING_INTERVAL_SECONDS`) keep rooms open past
+that.
+
+Two things this mode trusts. Every process on the host that can reach the
+relay over loopback can set `Cf-Connecting-Ip`, so make the tunnel the only
+local client. And `cloudflared` must really be on the same host: from a
+separate container its connections come from a bridge address, the header is
+ignored, and every user shares the tunnel's one IP and its limits.
 
 ## HTTP endpoints
 

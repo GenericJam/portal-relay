@@ -70,7 +70,7 @@ defmodule PortalRelay.Router do
   def call(conn, _config), do: text(conn, 404, "not found")
 
   defp upgrade(conn, room, role, config) do
-    ip = client_ip(conn, config)
+    ip = conn |> client_ip(config) |> Limits.key()
 
     cond do
       WebSockAdapter.UpgradeValidation.validate_upgrade(conn) != :ok ->
@@ -122,9 +122,17 @@ defmodule PortalRelay.Router do
   end
 
   @doc """
-  The client's IP. Behind a trusted proxy (`TRUST_PROXY=true`) that is
-  `Fly-Client-IP`, else the last `X-Forwarded-For` entry, the one the proxy
-  itself added. Entries before it come from the client and can be forged.
+  The client's IP.
+
+    * `TRUST_PROXY=true`: `Fly-Client-IP`, else the last `X-Forwarded-For`
+      entry, the one the proxy itself added. Entries before it come from the
+      client and can be forged.
+    * `TRUST_PROXY=cloudflared`: `Cf-Connecting-Ip`, but only on a connection
+      from loopback, where a `cloudflared` tunnel on the same host connects
+      from. Cloudflare's edge sets that header itself; other headers pass
+      through from the client unchanged, so none of them are read.
+
+  Without a usable header it is the socket's own peer address.
   """
   @spec client_ip(Plug.Conn.t(), Config.t()) :: :inet.ip_address()
   def client_ip(conn, %{trust_proxy: true}) do
@@ -140,15 +148,33 @@ defmodule PortalRelay.Router do
           |> List.last()
       end
 
-    with text when is_binary(text) <- forwarded,
-         {:ok, ip} <- :inet.parse_address(String.to_charlist(String.trim(text))) do
-      ip
+    parse_ip(forwarded, conn.remote_ip)
+  end
+
+  def client_ip(conn, %{trust_proxy: :cloudflared}) do
+    if loopback?(conn.remote_ip) do
+      conn |> get_req_header("cf-connecting-ip") |> List.first() |> parse_ip(conn.remote_ip)
     else
-      _missing -> conn.remote_ip
+      conn.remote_ip
     end
   end
 
   def client_ip(conn, _config), do: conn.remote_ip
+
+  defp parse_ip(text, fallback) when is_binary(text) do
+    case :inet.parse_address(String.to_charlist(String.trim(text))) do
+      {:ok, ip} -> ip
+      {:error, _reason} -> fallback
+    end
+  end
+
+  defp parse_ip(nil, fallback), do: fallback
+
+  defp loopback?({127, _b, _c, _d}), do: true
+  defp loopback?({0, 0, 0, 0, 0, 0, 0, 1}), do: true
+  # An IPv4-mapped IPv6 address, ::ffff:127.x.y.z.
+  defp loopback?({0, 0, 0, 0, 0, 0xFFFF, high, _low}), do: div(high, 256) == 127
+  defp loopback?(_ip), do: false
 
   defp text(conn, status, body) do
     conn

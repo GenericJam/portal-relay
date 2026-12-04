@@ -18,7 +18,7 @@ defmodule PortalRelay.Config do
   | `PING_INTERVAL_SECONDS` | 10 | How often the relay pings each socket |
   | `SILENCE_TIMEOUT_SECONDS` | 30 | A socket silent this long (no pong either) is dropped |
   | `ROOM_IDLE_TIMEOUT_SECONDS` | 86400 | A room with no guest for this long is closed (0: never) |
-  | `TRUST_PROXY` | false | Take the client IP from `Fly-Client-IP` / `X-Forwarded-For` |
+  | `TRUST_PROXY` | false | `true`: client IP from `Fly-Client-IP` / `X-Forwarded-For`; `cloudflared`: from `Cf-Connecting-Ip` on loopback connections |
   | `STATS_TOKEN` | unset | Enables `GET /stats` for this bearer token |
   | `ASSETLINKS_FILE` | unset | File served at `/.well-known/assetlinks.json` |
   | `APPLE_APP_SITE_ASSOCIATION_FILE` | unset | File served at `/.well-known/apple-app-site-association` |
@@ -52,7 +52,7 @@ defmodule PortalRelay.Config do
           ping_interval_ms: pos_integer(),
           silence_timeout_ms: pos_integer(),
           room_idle_timeout_ms: non_neg_integer(),
-          trust_proxy: boolean(),
+          trust_proxy: boolean() | :cloudflared,
           stats_token: String.t() | nil,
           assetlinks_file: Path.t() | nil,
           apple_app_site_association_file: Path.t() | nil
@@ -75,7 +75,7 @@ defmodule PortalRelay.Config do
       silence_timeout_ms: integer(env, "SILENCE_TIMEOUT_SECONDS", 30, 2..86_400) * 1000,
       room_idle_timeout_ms:
         integer(env, "ROOM_IDLE_TIMEOUT_SECONDS", 86_400, 0..31_536_000) * 1000,
-      trust_proxy: boolean(env, "TRUST_PROXY", false),
+      trust_proxy: trust_proxy(env, "TRUST_PROXY"),
       stats_token: optional(env, "STATS_TOKEN"),
       assetlinks_file: optional(env, "ASSETLINKS_FILE"),
       apple_app_site_association_file: optional(env, "APPLE_APP_SITE_ASSOCIATION_FILE")
@@ -123,12 +123,23 @@ defmodule PortalRelay.Config do
     end
   end
 
-  defp boolean(env, name, default) do
+  defp trust_proxy(env, name) do
     case env[name] && String.downcase(String.trim(env[name])) do
-      nil -> default
-      value when value in ["true", "1", "yes"] -> true
-      value when value in ["false", "0", "no", ""] -> false
-      _other -> raise ArgumentError, "#{name} must be true or false, got #{inspect(env[name])}"
+      nil ->
+        false
+
+      value when value in ["true", "1", "yes"] ->
+        true
+
+      value when value in ["false", "0", "no", ""] ->
+        false
+
+      "cloudflared" ->
+        :cloudflared
+
+      _other ->
+        raise ArgumentError,
+              "#{name} must be true, false or cloudflared, got #{inspect(env[name])}"
     end
   end
 
