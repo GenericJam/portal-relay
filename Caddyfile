@@ -1,0 +1,23 @@
+# TLS for the relay, with certificates from Let's Encrypt.
+#
+# Everything comes from the environment, so this file needs no editing:
+#   RELAY_DOMAIN       the relay's public name, e.g. relay.example.com (required)
+#   ACME_EMAIL_OPTION  "email you@example.com" to get certificate expiry
+#                      notices (optional; docker-compose.yml builds it from
+#                      ACME_EMAIL in .env)
+#   RELAY_UPSTREAM     where the relay listens (default localhost:4000;
+#                      docker-compose.yml sets relay:4000)
+#
+# reverse_proxy passes WebSocket upgrades through as they are. It also sets
+# X-Forwarded-For to the client's address and drops one sent by the client,
+# so the relay can run with TRUST_PROXY=true.
+{
+	{$ACME_EMAIL_OPTION}
+}
+
+{$RELAY_DOMAIN} {
+	reverse_proxy {$RELAY_UPSTREAM:localhost:4000} {
+		# Keep open WebSockets across a config reload instead of cutting them.
+		stream_close_delay 5m
+	}
+}

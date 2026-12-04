@@ -1,0 +1,49 @@
+# The relay behind Caddy, which gets and renews the TLS certificate.
+#
+#   cp .env.example .env   # then set RELAY_DOMAIN (and ACME_EMAIL)
+#   docker compose up -d
+#
+# The relay itself is not published: only Caddy's ports 80 and 443 are.
+
+services:
+  relay:
+    build: .
+    image: portal-relay
+    restart: unless-stopped
+    # Optional limits and settings from .env (see README). The relay reads only
+    # the variables it knows.
+    env_file: .env
+    environment:
+      PORT: "4000"
+      BIND_ADDRESS: "0.0.0.0"
+      # Caddy is the only way in, and it sets X-Forwarded-For.
+      TRUST_PROXY: "true"
+    # To serve the well-known files, put them in ./well-known, uncomment this,
+    # and set ASSETLINKS_FILE=/well-known/assetlinks.json and
+    # APPLE_APP_SITE_ASSOCIATION_FILE=/well-known/apple-app-site-association in .env.
+    # volumes:
+    #   - ./well-known:/well-known:ro
+    stop_grace_period: 20s
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      RELAY_DOMAIN: ${RELAY_DOMAIN:?set RELAY_DOMAIN in .env}
+      ACME_EMAIL_OPTION: ${ACME_EMAIL:+email ${ACME_EMAIL}}
+      RELAY_UPSTREAM: relay:4000
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - relay
+
+volumes:
+  # Certificates and the ACME account: keep them, or Let's Encrypt rate limits
+  # bite after a few rebuilds.
+  caddy_data:
+  caddy_config:

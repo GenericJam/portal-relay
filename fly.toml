@@ -1,0 +1,44 @@
+# Fly.io deployment. Fly terminates TLS and serves the relay at
+# https://<app>.fly.dev (or your own domain with `fly certs add`).
+#
+#   fly launch --copy-config --no-deploy --name <your-app-name>
+#   fly deploy --ha=false
+#
+# Rooms live in the memory of one relay: run exactly one machine. With two, a
+# host and its guests can land on different machines and miss each other.
+
+# Replace with your app's name (fly launch --copy-config does it for you).
+app = "your-relay-app-name"
+
+[build]
+  # Builds the Dockerfile in this directory.
+
+[env]
+  PORT = "4000"
+  # Fly's proxy is the only way in, and it sets Fly-Client-IP.
+  TRUST_PROXY = "true"
+
+[http_service]
+  internal_port = 4000
+  force_https = true
+  # A stopped machine drops every room: keep it running.
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "connections"
+    soft_limit = 4000
+    hard_limit = 5000
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "30s"
+    method = "GET"
+    path = "/healthz"
+    timeout = "5s"
+
+[[vm]]
+  memory = "512mb"
+  cpu_kind = "shared"
+  cpus = 1

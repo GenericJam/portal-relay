@@ -1,0 +1,7 @@
+_build
+deps
+.git
+.elixir_ls
+test
+.env
+well-known
