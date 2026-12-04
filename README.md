@@ -252,3 +252,7 @@ collab:
 Then start `omp --config relay.yml` and share the session with `/collab`.
 `/collab ws://127.0.0.1:4000` does the same for one session without a config
 file. Join it from Portal or from omp's web viewer with the link it prints.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
